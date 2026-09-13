@@ -29,6 +29,13 @@ public class PlayerData implements Identifiable {
     // Maps WorldSet name to the last world name the player was in for that WorldSet
     private ConcurrentSkipListMap<String, String> lastWorldPerWorldSet;
 
+    /**
+     * The raw WorldLocs JSON this data was last pulled with. Kept so that saves can
+     * preserve locations for worlds that were not loaded at pull time -- those never
+     * make it into {@link #worldPlaces} and would otherwise be erased on the next save.
+     */
+    private String rawWorldLocs;
+
     public PlayerData(String identifier, String name) {
         this.identifier = identifier;
         this.name = name;
@@ -102,6 +109,7 @@ public class PlayerData implements Identifiable {
                 this.name = newData.getName();
                 this.worldPlaces = newData.getWorldPlaces();
                 this.lastWorldPerWorldSet = newData.getLastWorldPerWorldSet();
+                this.rawWorldLocs = newData.getRawWorldLocs();
             } else {
                 if (! isGet) {
                     this.save();

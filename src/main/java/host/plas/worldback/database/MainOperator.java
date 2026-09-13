@@ -73,6 +73,29 @@ public class MainOperator extends DBOperator {
         });
     }
 
+    public CompletableFuture<Void> putRawWorldLocs(String uuid, String name, String worldLocsJson) {
+        return AsyncUtils.executeAsync(() -> {
+            ensureUsable();
+
+            String s1 = Statements.getStatement(Statements.StatementType.PUSH_PLAYER_MAIN, getConnectorSet());
+
+            execute(s1, stmt -> {
+                try {
+                    stmt.setString(1, uuid);
+                    stmt.setString(2, name);
+                    stmt.setString(3, worldLocsJson);
+
+                    if (getType() == DatabaseType.MYSQL) {
+                        stmt.setString(4, name);
+                        stmt.setString(5, worldLocsJson);
+                    }
+                } catch (Throwable e) {
+                    WorldBack.getInstance().logWarning("Failed to set values for statement: " + s1, e);
+                }
+            });
+        });
+    }
+
     public static String serializeWorldLocs(PlayerData playerData) {
         ConcurrentSkipListMap<String, Location> locs = playerData.getWorldPlaces();
 
@@ -91,6 +114,14 @@ public class MainOperator extends DBOperator {
 
             locationsArray.add(obj);
         });
+
+        // Carry over locations for worlds that were not loaded when this data was
+        // pulled -- those are absent from worldPlaces, and dropping them here would
+        // permanently delete the player's position in any unloaded world.
+        for (JsonObject carried : carriedOverLocations(playerData)) {
+            locationsArray.add(carried);
+        }
+
         root.add("locations", locationsArray);
 
         // Serialize last world per WorldSet
@@ -101,6 +132,49 @@ public class MainOperator extends DBOperator {
         }
 
         return root.toString();
+    }
+
+    /**
+     * Returns the location entries from the player's last-pulled raw JSON whose worlds
+     * are not present in {@link PlayerData#getWorldPlaces()}. Those worlds were not loaded
+     * at pull time, so they were skipped by {@link #deserializeWorldLocs(String)}; they must
+     * be written back untouched instead of being silently dropped.
+     */
+    private static java.util.List<JsonObject> carriedOverLocations(PlayerData playerData) {
+        java.util.List<JsonObject> carried = new java.util.ArrayList<>();
+
+        String raw = playerData.getRawWorldLocs();
+        if (raw == null || raw.isEmpty()) return carried;
+
+        try {
+            JsonElement rootElement = new Gson().fromJson(raw, JsonElement.class);
+
+            JsonArray dataArray;
+            if (rootElement.isJsonArray()) {
+                dataArray = rootElement.getAsJsonArray();
+            } else if (rootElement.isJsonObject() && rootElement.getAsJsonObject().has("locations")) {
+                dataArray = rootElement.getAsJsonObject().getAsJsonArray("locations");
+            } else {
+                return carried;
+            }
+
+            for (JsonElement element : dataArray) {
+                try {
+                    JsonObject obj = element.getAsJsonObject();
+                    String worldName = obj.get("world").getAsString();
+
+                    // Only carry over worlds we did not deserialize -- a world that is
+                    // loaded is already represented by the live location.
+                    if (playerData.getWorldPlaces().containsKey(worldName)) continue;
+
+                    carried.add(obj);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        return carried;
     }
 
     /**
@@ -297,7 +371,7 @@ public class MainOperator extends DBOperator {
                         // Check if data is in old format and migrate if needed
                         boolean needsMigration = isOldFormat(worldLocsData);
                         needsMigrationRef.set(needsMigration);
-                        
+
                         if (needsMigration) {
                             WorldBack.getInstance().logInfo("Migrating old format data for player: " + uuid);
                             // Migrate the data format
@@ -313,13 +387,18 @@ public class MainOperator extends DBOperator {
                             playerData.setLastWorldPerWorldSet(new java.util.concurrent.ConcurrentSkipListMap<>());
                         }
                         deserializePlayerData(playerData, worldLocsData);
-                        
-                        // If we migrated the data, save it back in new format
+
+                        // Remember the raw JSON so saves can preserve locations for worlds that
+                        // are not currently loaded -- deserializeWorldLocs drops those, and
+                        // writing the deserialized map back would delete them permanently.
+                        playerData.setRawWorldLocs(worldLocsData);
+
+                        // If we migrated the data, write the migrated JSON back verbatim.
+                        // Re-serializing from playerData here would prune unloaded worlds.
                         if (needsMigrationRef.get()) {
-                            // Save the migrated data back to database asynchronously
-                            putPlayer(playerData, true);
+                            putRawWorldLocs(uuid, name, worldLocsData);
                         }
-                        
+
                         ref.set(Optional.of(playerData));
                     }
                 } catch (Throwable e) {

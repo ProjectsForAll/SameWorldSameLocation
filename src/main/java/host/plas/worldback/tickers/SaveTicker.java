@@ -22,13 +22,17 @@ public class SaveTicker extends BaseRunnable {
 
         isRunning.set(true);
 
-        Bukkit.getOnlinePlayers().forEach(player -> {
-            PlayerData data = PlayerManager.getOrCreatePlayer(player);
-            data.putWorldLoc(player.getLocation());
-            data.waitUntilFullyLoaded();
-            data.save();
-        });
-
-        isRunning.set(false);
+        try {
+            Bukkit.getOnlinePlayers().forEach(player -> {
+                PlayerData data = PlayerManager.getOrCreatePlayer(player);
+                // Wait before putting: augment() replaces worldPlaces wholesale once the
+                // load completes, so a location stored beforehand would be discarded.
+                data.waitUntilFullyLoaded();
+                data.putWorldLoc(player.getLocation());
+                data.save();
+            });
+        } finally {
+            isRunning.set(false);
+        }
     }
 }

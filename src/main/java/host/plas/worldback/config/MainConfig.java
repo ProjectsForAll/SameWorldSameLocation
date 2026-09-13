@@ -30,29 +30,30 @@ public class MainConfig extends SimpleConfiguration {
         return new ConcurrentSkipListSet<>(getOrSetDefault("ignored-worlds", new ArrayList<>()));
     }
 
+    /**
+     * Returns the configured spawn override for a world, or the world's own spawn if the
+     * admin has not configured one.
+     * <p>
+     * This deliberately only <em>reads</em> the config. Using {@code getOrSetDefault} here
+     * would write the world's spawn into config.yml on the very first lookup, freezing it --
+     * later changes to the world spawn (e.g. {@code /setworldspawn}) would then be ignored
+     * forever, because the stale copy in config.yml would keep winning.
+     */
     public Location getSpawnLocation(World world) {
         Location location = world.getSpawnLocation();
 
         String key = "world-spawns." + world.getName();
-//        if (getResource().contains(key)) {
-//            double x = getOrSetDefault(key + ".x", location.getX());
-//            double y = getOrSetDefault(key + ".y", location.getY());
-//            double z = getOrSetDefault(key + ".z", location.getZ());
-//
-//            float yaw = getOrSetDefault(key + ".yaw", location.getYaw());
-//            float pitch = getOrSetDefault(key + ".pitch", location.getPitch());
-//
-//            return new Location(world, x, y, z, yaw, pitch);
-//        } else {
-//            return location;
-//        }
+        if (! getResource().contains(key)) {
+            return location;
+        }
 
-        double x = getOrSetDefault(key + ".x", location.getX());
-        double y = getOrSetDefault(key + ".y", location.getY());
-        double z = getOrSetDefault(key + ".z", location.getZ());
+        // getOrDefault reads without writing, unlike getOrSetDefault.
+        double x = getResource().getOrDefault(key + ".x", location.getX());
+        double y = getResource().getOrDefault(key + ".y", location.getY());
+        double z = getResource().getOrDefault(key + ".z", location.getZ());
 
-        float yaw = getOrSetDefault(key + ".yaw", location.getYaw());
-        float pitch = getOrSetDefault(key + ".pitch", location.getPitch());
+        float yaw = getResource().getOrDefault(key + ".yaw", location.getYaw());
+        float pitch = getResource().getOrDefault(key + ".pitch", location.getPitch());
 
         return new Location(world, x, y, z, yaw, pitch);
     }

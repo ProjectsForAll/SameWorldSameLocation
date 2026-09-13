@@ -7,6 +7,7 @@ import host.plas.worldback.WorldBack;
 import host.plas.worldback.data.PlayerData;
 import host.plas.worldback.data.PlayerManager;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
@@ -38,11 +39,17 @@ public class WorldBackCMD extends SimplifiedCommand {
             return false;
         }
 
+        // Snapshot where the player is leaving from, on the main thread, so that
+        // sending them elsewhere still records a return point for their current world.
+        Location origin = player.getLocation();
+
         AsyncUtils.executeAsync(() -> {
             PlayerData data = PlayerManager.getOrCreatePlayer(player);
             data.waitUntilFullyLoaded();
 
+            data.putWorldLoc(origin);
             data.teleportWorldLoc(world);
+            data.save();
         });
 
         return true;

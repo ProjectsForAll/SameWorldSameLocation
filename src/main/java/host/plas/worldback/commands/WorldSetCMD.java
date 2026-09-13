@@ -232,7 +232,7 @@ public class WorldSetCMD extends SimplifiedCommand {
 
     private boolean handleSpawnpoint(CommandContext ctx) {
         if (!ctx.isArgUsable(1)) {
-            ctx.sendMessage("&cUsage: /worldset spawnpoint <name> [location]");
+            ctx.sendMessage("&cUsage: /worldset spawnpoint <name>");
             return false;
         }
 
@@ -246,23 +246,15 @@ public class WorldSetCMD extends SimplifiedCommand {
 
         WorldBackSet worldBackSet = worldSetOpt.get();
         
-        Location spawnpoint;
-        if (ctx.isArgUsable(2)) {
-            // Try to parse location from arguments
-            Player player = ctx.getPlayer().orElse(null);
-            if (player == null) {
-                ctx.sendMessage("&cThis command requires a location or must be run by a player.");
-                return false;
-            }
-            spawnpoint = player.getLocation();
-        } else {
-            Player player = ctx.getPlayer().orElse(null);
-            if (player == null) {
-                ctx.sendMessage("&cThis command must be run by a player to use current location.");
-                return false;
-            }
-            spawnpoint = player.getLocation();
+        // The spawnpoint is always taken from the sender's current position; there is no
+        // coordinate-argument form, so the command requires a player sender.
+        Player player = ctx.getPlayer().orElse(null);
+        if (player == null) {
+            ctx.sendMessage("&cThis command must be run by a player to use their current location.");
+            return false;
         }
+
+        Location spawnpoint = player.getLocation();
 
         worldBackSet.setSpawnpoint(spawnpoint);
         WorldSetManager.saveWorldSet(worldBackSet);
@@ -316,75 +308,28 @@ public class WorldSetCMD extends SimplifiedCommand {
             
             Location targetLoc = null;
             String targetWorldName = null;
-            
-            // Helper method to check if location is likely a portal location
-            java.util.function.Predicate<Location> isLikelyPortalLocation = (loc) -> {
-                if (loc == null || loc.getWorld() == null) return false;
-                // Check for portal blocks nearby (nether portal or end portal)
-                int x = loc.getBlockX();
-                int y = loc.getBlockY();
-                int z = loc.getBlockZ();
-                for (int dx = -2; dx <= 2; dx++) {
-                    for (int dy = -1; dy <= 2; dy++) {
-                        for (int dz = -2; dz <= 2; dz++) {
-                            org.bukkit.block.Block block = loc.getWorld().getBlockAt(x + dx, y + dy, z + dz);
-                            org.bukkit.Material type = block.getType();
-                            if (type == org.bukkit.Material.NETHER_PORTAL || 
-                                type == org.bukkit.Material.END_PORTAL ||
-                                type == org.bukkit.Material.END_GATEWAY) {
-                                return true;
-                            }
-                        }
-                    }
-                }
-                return false;
-            };
-            
+
             // First, try to find location in the last world for this WorldSet
             String lastWorldName = data.getLastWorldForWorldSet(name);
             if (lastWorldName != null) {
                 World lastWorld = Bukkit.getWorld(lastWorldName);
                 if (lastWorld != null && worldBackSet.containsWorld(lastWorld)) {
                     Location loc = data.getWorldLoc(lastWorld);
-                    // Only use if it doesn't look like a portal location
-                    if (loc != null && !isLikelyPortalLocation.test(loc)) {
+                    if (loc != null) {
                         targetLoc = loc;
                         targetWorldName = lastWorldName;
                     }
                 }
             }
-            
-            // If no location found in last world (or it was a portal location), 
-            // check all worlds in WorldSet for any saved location
+
+            // If no location found in last world, check all worlds in WorldSet
+            // for any saved location
             if (targetLoc == null) {
                 for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         Location loc = data.getWorldLoc(w);
-                        // Prefer locations that don't look like portal locations
                         if (loc != null) {
-                            if (!isLikelyPortalLocation.test(loc)) {
-                                targetLoc = loc;
-                                targetWorldName = worldName;
-                                break; // Found a good non-portal location
-                            } else if (targetLoc == null) {
-                                // Keep portal location as fallback if no other location found
-                                targetLoc = loc;
-                                targetWorldName = worldName;
-                            }
-                        }
-                    }
-                }
-            }
-            
-            // If we found a location but it's a portal location, try to find a non-portal one
-            if (targetLoc != null && isLikelyPortalLocation.test(targetLoc)) {
-                // Try to find a non-portal location in any world
-                for (String worldName : worldBackSet.getWorldNames()) {
-                    World w = Bukkit.getWorld(worldName);
-                    if (w != null) {
-                        Location loc = data.getWorldLoc(w);
-                        if (loc != null && !isLikelyPortalLocation.test(loc)) {
                             targetLoc = loc;
                             targetWorldName = worldName;
                             break;
@@ -392,7 +337,7 @@ public class WorldSetCMD extends SimplifiedCommand {
                     }
                 }
             }
-            
+
             // If still no location found, try spawnpoint
             if (targetLoc == null && worldBackSet.hasSpawnpoint()) {
                 targetLoc = worldBackSet.getSpawnpoint();

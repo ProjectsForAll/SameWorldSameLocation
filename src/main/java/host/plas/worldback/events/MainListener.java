@@ -14,6 +14,7 @@ import org.bukkit.World.Environment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -21,7 +22,20 @@ import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
 import java.util.Optional;
+import java.util.UUID;
 
+/**
+ * Records where each player was in every world, and puts them back there when they return.
+ * <p>
+ * Extends {@link AbstractConglomerate}, which self-registers in its constructor -- simply
+ * constructing this class registers every handler below.
+ * <p>
+ * Responsibilities are split across handlers because Bukkit reports the relevant moments
+ * separately: {@link #onWorldMove} keeps the running position within a world,
+ * {@link #onChangedWorld} handles the actual world transition (a {@link PlayerMoveEvent}
+ * never spans two worlds), and {@link #onPortal} suppresses both for a moment so portal
+ * exit coordinates are not mistaken for where the player chose to stand.
+ */
 public class MainListener extends AbstractConglomerate {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
@@ -93,161 +107,193 @@ public class MainListener extends AbstractConglomerate {
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
 
-        PlayerData data = PlayerManager.getOrCreatePlayer(player);
-
+        // Snapshot the location on the main thread; the save itself must wait for the
+        // load to finish first, since augment() replaces worldPlaces wholesale and would
+        // otherwise discard this position -- or write empty data over a good row.
         Location location = player.getLocation();
-        data.putWorldLoc(location);
-        
-        // Track last world per WorldSet when player quits
-        if (location.getWorld() != null) {
-            Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(location.getWorld());
-            if (worldSetOpt.isPresent()) {
-                WorldBackSet worldBackSet = worldSetOpt.get();
-                data.setLastWorldForWorldSet(worldBackSet.getName(), location.getWorld().getName());
-            }
-        }
 
-        data.saveAndUnload();
+        AsyncUtils.executeAsync(() -> {
+            PlayerData data = PlayerManager.getOrCreatePlayer(player);
+            data.waitUntilFullyLoaded();
+
+            data.putWorldLoc(location);
+
+            // Track last world per WorldSet when player quits
+            if (location.getWorld() != null) {
+                Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(location.getWorld());
+                if (worldSetOpt.isPresent()) {
+                    WorldBackSet worldBackSet = worldSetOpt.get();
+                    data.setLastWorldForWorldSet(worldBackSet.getName(), location.getWorld().getName());
+                }
+            }
+
+            data.saveAndUnload(false);
+        });
     }
 
-    // Track players who just used a portal to delay location saving
-    private static final java.util.Set<Player> justUsedPortal = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /**
+     * UUIDs of players who just used a portal.
+     * <p>
+     * While a player is in this set, {@link #onWorldMove} and {@link #onChangedWorld} leave
+     * their location alone, so the portal's exit coordinates are never recorded as the
+     * player's "last spot" -- otherwise returning to that world would drop them straight
+     * back into the portal and bounce them through it again.
+     * <p>
+     * Keyed by UUID rather than by {@link Player}: holding Player instances would keep the
+     * whole entity alive if the cleanup task below never ran (e.g. the player disconnects
+     * mid-portal).
+     */
+    private static final java.util.Set<UUID> justUsedPortal = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @EventHandler
     public void onPortal(PlayerPortalEvent event) {
         Player player = event.getPlayer();
-        // Mark player as using portal - we'll save location after teleportation completes
-        justUsedPortal.add(player);
-        
-        // Schedule multiple tasks to save location after player moves away from portal
-        // First save after a short delay (portal teleportation completes)
+        UUID uuid = player.getUniqueId();
+
+        // Mark player as using portal - we save the location once they've stepped clear.
+        justUsedPortal.add(uuid);
+
+        // Record the position a second after the transition, by which time the player has
+        // had a chance to walk out of the portal, then lift the suppression.
         TaskManager.runTaskLater(() -> {
-            if (player.isOnline() && justUsedPortal.contains(player)) {
+            try {
+                if (! player.isOnline()) return;
+
                 Location loc = player.getLocation();
-                if (loc != null && loc.getWorld() != null) {
-                    // Check if player has moved away from portal (more than 3 blocks from spawn-like location)
-                    // This is a simple check - if they're still at a portal, we'll save again later
+                if (loc == null || loc.getWorld() == null) return;
+
+                // Snapshot on the main thread, then load and save off it.
+                final Location exitLoc = loc;
+                final World exitWorld = loc.getWorld();
+
+                AsyncUtils.executeAsync(() -> {
                     PlayerData data = PlayerManager.getOrCreatePlayer(player);
-                    
+                    data.waitUntilFullyLoaded();
+
+                    // Save the location AFTER the player has moved away from the portal
+                    data.putWorldLoc(exitLoc);
+
                     // Track last world per WorldSet
-                    Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
+                    Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(exitWorld);
                     if (worldSetOpt.isPresent()) {
                         WorldBackSet worldBackSet = worldSetOpt.get();
-                        data.setLastWorldForWorldSet(worldBackSet.getName(), loc.getWorld().getName());
+                        data.setLastWorldForWorldSet(worldBackSet.getName(), exitWorld.getName());
                     }
-                }
-            }
-        }, 5L);
-        
-        // Save location again after player has had time to move (20 ticks = 1 second)
-        TaskManager.runTaskLater(() -> {
-            if (player.isOnline() && justUsedPortal.contains(player)) {
-                Location loc = player.getLocation();
-                if (loc != null && loc.getWorld() != null) {
-                    PlayerData data = PlayerManager.getOrCreatePlayer(player);
-                    // Save the location AFTER player has had time to move away from portal
-                    data.putWorldLoc(loc);
-                    
-                    // Track last world per WorldSet
-                    Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
-                    if (worldSetOpt.isPresent()) {
-                        WorldBackSet worldBackSet = worldSetOpt.get();
-                        data.setLastWorldForWorldSet(worldBackSet.getName(), loc.getWorld().getName());
-                    }
-                    
+
                     data.save();
-                }
+                });
+            } finally {
+                // Always lift the suppression, even if the player logged out or the save
+                // failed -- a stale entry here would silently stop tracking them forever.
+                justUsedPortal.remove(uuid);
             }
-            justUsedPortal.remove(player);
-        }, 20L); // 1 second delay to give player time to move away from portal
+        }, 20L); // 1 second delay to give the player time to move away from the portal
     }
 
+    /**
+     * Keeps each player's current position up to date as they walk around.
+     * <p>
+     * Fires very frequently, so it does no I/O -- it only updates the in-memory map, which
+     * {@link host.plas.worldback.tickers.SaveTicker} flushes periodically.
+     */
     @EventHandler
     public void onWorldMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
 
         Location from = event.getFrom();
-        Location to = event.getTo();
 
         if (from == null) return;
-        if (to == null) return;
+        if (from.getWorld() == null) return;
 
-        World fromWorld = from.getWorld();
-        World toWorld = to.getWorld();
-
-        if (fromWorld == null) return;
-        if (toWorld == null) return;
-
-        // Skip if player just used a portal - portal handler will save location
-        if (justUsedPortal.contains(player)) {
+        // Skip if player just used a portal - the portal handler saves the exit location
+        // once they have stepped clear of it.
+        if (justUsedPortal.contains(player.getUniqueId())) {
             return;
         }
 
         PlayerData data = PlayerManager.getOrCreatePlayer(player);
 
+        // PlayerMoveEvent never crosses worlds -- a world change arrives as a teleport and
+        // is handled by onChangedWorld below. This handler only keeps the per-tick position.
         data.putWorldLoc(from);
-
-        if (fromWorld == toWorld) return;
-
-        // Track last world per WorldSet when player changes worlds
-        Optional<WorldBackSet> toWorldSetOpt = WorldSetManager.getWorldSetByWorld(toWorld);
-        if (toWorldSetOpt.isPresent()) {
-            WorldBackSet worldBackSet = toWorldSetOpt.get();
-            data.setLastWorldForWorldSet(worldBackSet.getName(), toWorld.getName());
-        }
-
-        data.teleportWorldLoc(toWorld);
-
-        data.save();
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onRespawn(PlayerRespawnEvent event) {
+    /**
+     * Sends the player to their remembered spot whenever they arrive in a new world.
+     * <p>
+     * This is the plugin's core behaviour. It lives here rather than in
+     * {@link #onWorldMove} because {@link PlayerMoveEvent} never fires with its from/to
+     * in different worlds -- a world change reaches the server as a teleport, so the
+     * old {@code fromWorld != toWorld} check in the move handler could never be true.
+     */
+    @EventHandler
+    public void onChangedWorld(PlayerChangedWorldEvent event) {
         Player player = event.getPlayer();
-        Location spawnLocation = player.getRespawnLocation();
-        if (spawnLocation != null) return;
-        
+
+        World toWorld = player.getWorld();
+        if (toWorld == null) return;
+
+        // Portal transitions are handled by onPortal, which records the post-teleport
+        // location once the player has moved clear of the portal. Teleporting them again
+        // here would fight that, and would send them back through the portal they just took.
+        if (justUsedPortal.contains(player.getUniqueId())) return;
+
         AsyncUtils.executeAsync(() -> {
             PlayerData data = PlayerManager.getOrCreatePlayer(player);
             data.waitUntilFullyLoaded();
-            
-            // Check if player's death world belongs to a WorldSet
-            Location location = player.getLastDeathLocation();
-            World deathWorld = location != null ? location.getWorld() : null;
-            if (deathWorld != null) {
-                Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(deathWorld);
-                if (worldSetOpt.isPresent()) {
-                    WorldBackSet worldBackSet = worldSetOpt.get();
-                    
-                    // Check if WorldSet has a spawnpoint
-                    if (worldBackSet.hasSpawnpoint()) {
-                        Location spawnpoint = worldBackSet.getSpawnpoint();
-                        final Location finalSpawnpoint = spawnpoint;
-                        TaskManager.runTask(() -> {
-                            event.setRespawnLocation(finalSpawnpoint);
-                        });
-                        return;
-                    }
-                    
-                    // No spawnpoint set - find first OVERWORLD world in WorldSet
-                    World overworldWorld = null;
-                    for (String worldName : worldBackSet.getWorldNames()) {
-                        World w = Bukkit.getWorld(worldName);
-                        if (w != null && w.getEnvironment() == Environment.NORMAL) {
-                            overworldWorld = w;
-                            break;
-                        }
-                    }
-                    
-                    if (overworldWorld != null) {
-                        Location spawnLoc = WorldBack.getMainConfig().getSpawnLocation(overworldWorld);
-                        final Location finalSpawnLoc = spawnLoc;
-                        TaskManager.runTask(() -> {
-                            event.setRespawnLocation(finalSpawnLoc);
-                        });
-                    }
-                }
+
+            // Track last world per WorldSet when player changes worlds
+            Optional<WorldBackSet> toWorldSetOpt = WorldSetManager.getWorldSetByWorld(toWorld);
+            if (toWorldSetOpt.isPresent()) {
+                WorldBackSet worldBackSet = toWorldSetOpt.get();
+                data.setLastWorldForWorldSet(worldBackSet.getName(), toWorld.getName());
             }
+
+            data.teleportWorldLoc(toWorld);
+
+            data.save();
         });
+    }
+
+    /**
+     * Redirects respawns to the WorldSet's spawnpoint, so dying in a set's nether does not
+     * throw the player back to the main world spawn.
+     * <p>
+     * Runs at {@link EventPriority#HIGHEST} to see the final respawn location other plugins
+     * have chosen, and defers to a bed or respawn anchor when the player has one.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+
+        // Respect a bed/anchor spawn or a respawn location another plugin already chose.
+        if (event.isBedSpawn() || event.isAnchorSpawn()) return;
+
+        // The event must be mutated synchronously, before the handler returns -- setting
+        // the respawn location from an async task is discarded, as the event has by then
+        // already completed. Everything below only reads config and cached WorldSets.
+        Location deathLocation = player.getLastDeathLocation();
+        World deathWorld = deathLocation != null ? deathLocation.getWorld() : null;
+        if (deathWorld == null) return;
+
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(deathWorld);
+        if (worldSetOpt.isEmpty()) return;
+
+        WorldBackSet worldBackSet = worldSetOpt.get();
+
+        // Check if WorldSet has a spawnpoint
+        if (worldBackSet.hasSpawnpoint()) {
+            event.setRespawnLocation(worldBackSet.getSpawnpoint());
+            return;
+        }
+
+        // No spawnpoint set - find first OVERWORLD world in WorldSet
+        for (String worldName : worldBackSet.getWorldNames()) {
+            World w = Bukkit.getWorld(worldName);
+            if (w != null && w.getEnvironment() == Environment.NORMAL) {
+                event.setRespawnLocation(WorldBack.getMainConfig().getSpawnLocation(w));
+                return;
+            }
+        }
     }
 }
