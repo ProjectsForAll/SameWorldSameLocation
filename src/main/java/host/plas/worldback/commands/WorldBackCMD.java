@@ -67,20 +67,45 @@ public class WorldBackCMD extends SimplifiedCommand {
         Location origin = player.getLocation();
 
         AsyncUtils.executeAsync(() -> {
-            PlayerData data = PlayerManager.getOrCreatePlayer(player);
-            data.waitUntilFullyLoaded();
+            // AsyncUtils swallows anything thrown in here into a future nobody inspects, so
+            // without this catch a failure is completely silent -- no message, no movement,
+            // no log line. Report it instead of leaving the sender guessing.
+            try {
+                PlayerData data = PlayerManager.getOrCreatePlayer(player);
+                data.waitUntilFullyLoaded();
 
-            data.putWorldLoc(origin);
+                // Resolve the destination BEFORE recording the origin: when the player is
+                // already in the target world, putWorldLoc would overwrite the remembered
+                // spot with where they are standing, and they would "teleport" nowhere.
+                Location destination = data.getWorldLoc(world);
 
-            // This teleport crosses worlds and would otherwise be intercepted by
-            // MainListener.onChangedWorld, which would move the player a second time.
-            // The teleport is scheduled rather than immediate, so the suppression is
-            // lifted on a later tick -- clearing it inline would race the world change.
-            MainListener.suppressWorldChange(player.getUniqueId());
-            data.teleportWorldLoc(world);
-            TaskManager.runTaskLater(() -> MainListener.allowWorldChange(player.getUniqueId()), 20L);
+                data.putWorldLoc(origin);
 
-            data.save();
+                if (destination == null) {
+                    // Nothing remembered for this world -- an explicit request still goes
+                    // somewhere, so fall back to the world's spawn.
+                    destination = WorldBack.getMainConfig().getSpawnLocation(world);
+                }
+
+                final Location finalDestination = destination;
+
+                // This teleport crosses worlds and would otherwise be intercepted by
+                // MainListener.onChangedWorld, which would move the player a second time.
+                // The teleport is scheduled rather than immediate, so the suppression is
+                // lifted on a later tick -- clearing it inline would race the world change.
+                MainListener.suppressWorldChange(player.getUniqueId());
+                TaskManager.runTask(() -> {
+                    TaskManager.teleport(player, finalDestination);
+                    TaskManager.runTaskLater(() -> MainListener.allowWorldChange(player.getUniqueId()), 20L);
+
+                    ctx.sendMessage("&eSent &a" + player.getName() + " &eback to &d" + world.getName() + "&7.");
+                });
+
+                data.save();
+            } catch (Throwable e) {
+                WorldBack.getInstance().logWarning("Failed to run /worldback for " + player.getName(), e);
+                ctx.sendMessage("&cSomething went wrong sending " + player.getName() + " to that world. Check the console.");
+            }
         });
 
         return true;

@@ -43,6 +43,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Getter @Setter
 public class PlayerData implements Identifiable {
+    /**
+     * How long {@link #waitUntilFullyLoaded()} will spin before giving up and proceeding with
+     * whatever data it has. A backstop against a load that never completes, which would
+     * otherwise hang the calling thread forever and silently do nothing.
+     */
+    public static final long LOAD_TIMEOUT_MILLIS = 5_000L;
+
     /** The player's UUID, in string form. Also the primary key of their database row. */
     private String identifier;
 
@@ -252,12 +259,29 @@ public class PlayerData implements Identifiable {
      * {@code AsyncUtils.executeAsync}, or from a BOU {@code BaseRunnable}, whose {@code run()}
      * is itself dispatched asynchronously.
      *
+     * Gives up after {@link #LOAD_TIMEOUT_MILLIS} and logs, rather than spinning forever. The
+     * load normally completes or fails quickly, but {@code AsyncUtils.executeAsync} dispatches
+     * onto the common ForkJoinPool, so a caller that spins here is occupying a pool thread the
+     * database pull may itself need -- an unbounded wait can deadlock on a small pool. Callers
+     * must therefore treat a return as "loaded or gave up" and tolerate empty data; check
+     * {@link #isFullyLoaded()} when the difference matters.
+     *
      * @return this instance, for chaining
      */
     public PlayerData waitUntilFullyLoaded() {
+        long deadline = System.currentTimeMillis() + LOAD_TIMEOUT_MILLIS;
+
         while (! isFullyLoaded()) {
+            if (System.currentTimeMillis() > deadline) {
+                WorldBack.getInstance().logWarning(
+                        "Timed out waiting for player data to load: " + identifier
+                                + " -- continuing with possibly incomplete data.");
+                break;
+            }
+
             Thread.onSpinWait();
         }
+
         return this;
     }
 
