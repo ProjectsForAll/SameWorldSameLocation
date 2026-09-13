@@ -87,36 +87,93 @@ public class DatabaseConfig extends SimpleConfiguration {
         return getOrSetDefault("database.username", "root");
     }
 
+    /**
+     * MySQL login password, stored in plaintext in {@code database-config.yml}. Ignored under
+     * SQLite. The placeholder default is written into the generated file, so a MySQL setup that
+     * is never configured will fail to connect rather than fall back to anything.
+     *
+     * @return the configured password, defaulting to {@code password}
+     */
     public String getDatabasePassword() {
         reloadResource();
 
         return getOrSetDefault("database.password", "password");
     }
 
+    /**
+     * The MySQL schema (database) name to use. Ignored under SQLite, where
+     * {@link #getSqliteFileName()} takes its place.
+     *
+     * @return the configured schema name, defaulting to {@code worldback}
+     */
     public String getDatabaseDatabase() {
         reloadResource();
 
         return getOrSetDefault("database.database", "worldback");
     }
 
+    /**
+     * Prefix applied to this plugin's table names, so several plugins can share one schema
+     * without colliding.
+     * <p>
+     * Changing it after first run does not rename anything -- the plugin simply creates a new,
+     * empty {@code Players} table under the new prefix and existing player data appears lost.
+     *
+     * @return the configured prefix, defaulting to {@code worldback_}
+     */
     public String getDatabaseTablePrefix() {
         reloadResource();
 
         return getOrSetDefault("database.table-prefix", "worldback_");
     }
 
+    /**
+     * Which backend to use. This selection reaches well beyond connection setup: {@code
+     * MainOperator} picks its SQL from the matching enum in {@code Statements} and binds a
+     * different number of upsert parameters per type, so the two backends are not fully
+     * interchangeable at runtime.
+     * <p>
+     * The stored value is upper-cased before parsing, so {@code sqlite} and {@code SQLite} are
+     * both accepted. Switching type does not migrate existing data between backends.
+     *
+     * @return the configured backend, defaulting to {@link DatabaseType#SQLITE}
+     * @throws IllegalArgumentException if {@code database.type} names something that is not a
+     *                                  {@link DatabaseType} constant -- a typo here fails plugin
+     *                                  startup rather than falling back to the default
+     */
     public DatabaseType getDatabaseType() {
         reloadResource();
 
         return DatabaseType.valueOf(getOrSetDefault("database.type", DatabaseType.SQLITE.name()).toUpperCase());
     }
 
+    /**
+     * Name of the SQLite database file inside the plugin's data folder. Ignored under MySQL.
+     * <p>
+     * Renaming it after first run points the plugin at a new, empty database; the old file is
+     * left behind untouched.
+     *
+     * @return the configured file name, defaulting to {@code worldback.db}
+     */
     public String getSqliteFileName() {
         reloadResource();
 
         return getOrSetDefault("database.sqlite-file-name", "worldback.db");
     }
 
+    /**
+     * Bundles every setting into the {@link ConnectorSet} that BukkitOfUtils' {@code DBOperator}
+     * needs, which is the only reason most of the getters above are public.
+     * <p>
+     * Both the MySQL and the SQLite fields are always passed; the connector ignores whichever
+     * group does not apply to {@link #getDatabaseType()}. Note that this takes a fresh reading
+     * of the file per field -- eight reloads in total -- so build it once at startup rather than
+     * per connection.
+     *
+     * @return a connector description reflecting the config as it is on disk right now
+     * @throws IllegalArgumentException if {@code database.type} is not a recognised
+     *                                  {@link DatabaseType}; see {@link #getDatabaseType()}
+     */
     public ConnectorSet getConnectorSet() {
         return new ConnectorSet(
                 getDatabaseType(),
