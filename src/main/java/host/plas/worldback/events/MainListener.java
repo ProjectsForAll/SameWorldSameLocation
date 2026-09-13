@@ -10,7 +10,6 @@ import host.plas.worldback.data.WorldSetManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.World.Environment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -344,8 +343,10 @@ public class MainListener extends AbstractConglomerate {
      * Redirects respawns to the WorldSet's spawnpoint, so dying in a set's nether does not
      * throw the player back to the main world spawn.
      * <p>
-     * Runs at {@link EventPriority#HIGHEST} to see the final respawn location other plugins
-     * have chosen, and defers to a bed or respawn anchor when the player has one.
+     * Uses {@link WorldBackSet#getEffectiveSpawnpoint()}, so a set with no manually configured
+     * spawnpoint still resolves to its first overworld member's spawn. Runs at
+     * {@link EventPriority#HIGHEST} to see the final respawn location other plugins have
+     * chosen, and defers to a bed or respawn anchor when the player has one.
      */
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onRespawn(PlayerRespawnEvent event) {
@@ -366,19 +367,12 @@ public class MainListener extends AbstractConglomerate {
 
         WorldBackSet worldBackSet = worldSetOpt.get();
 
-        // Check if WorldSet has a spawnpoint
-        if (worldBackSet.hasSpawnpoint()) {
-            event.setRespawnLocation(worldBackSet.getSpawnpoint());
-            return;
-        }
-
-        // No spawnpoint set - find first OVERWORLD world in WorldSet
-        for (String worldName : worldBackSet.getWorldNames()) {
-            World w = Bukkit.getWorld(worldName);
-            if (w != null && w.getEnvironment() == Environment.NORMAL) {
-                event.setRespawnLocation(WorldBack.getMainConfig().getSpawnLocation(w));
-                return;
-            }
+        // The set's spawnpoint, falling back to the first overworld member's spawn when the
+        // admin has not set one manually. Null only if the set has no loaded overworld, in
+        // which case we leave the server's own respawn choice alone.
+        Location spawnpoint = worldBackSet.getEffectiveSpawnpoint();
+        if (spawnpoint != null) {
+            event.setRespawnLocation(spawnpoint);
         }
     }
 }

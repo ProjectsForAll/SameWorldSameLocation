@@ -1,8 +1,10 @@
 package host.plas.worldback.data;
 
 import host.plas.bou.world.WorldSet;
+import host.plas.worldback.WorldBack;
 import lombok.Getter;
 import lombok.Setter;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.jspecify.annotations.NonNull;
@@ -88,6 +90,41 @@ public class WorldBackSet extends WorldSet {
      */
     public boolean hasSpawnpoint() {
         return spawnpoint != null;
+    }
+
+    /**
+     * The spawnpoint to actually use for this set: the manually configured one when there is
+     * one, otherwise the spawn of the first {@code NORMAL}-environment (overworld) member
+     * world.
+     * <p>
+     * <strong>The derived value is never stored.</strong> It is recomputed on every call and
+     * deliberately does not touch {@link #spawnpoint}, so {@link #hasSpawnpoint()} keeps
+     * meaning "set manually" and {@code saveWorldSet} keeps writing only what an admin chose.
+     * Caching it would freeze the overworld's spawn into {@code config.yml} on first use, so
+     * that later changes (a {@code /setworldspawn}, or adding a different overworld to the set)
+     * would be ignored -- the same trap
+     * {@link host.plas.worldback.config.MainConfig#getSpawnLocation} documents.
+     * <p>
+     * "First" resolves alphabetically, not in the order worlds were added, because
+     * {@link #getWorldNames()} is a sorted set. Member worlds that are not currently loaded are
+     * skipped.
+     *
+     * @return the manual spawnpoint, else the first loaded overworld's spawn, else {@code null}
+     *         when the set has no loaded {@code NORMAL} world at all
+     */
+    @Nullable
+    public Location getEffectiveSpawnpoint() {
+        // A manually configured spawnpoint always wins.
+        if (hasSpawnpoint()) return spawnpoint;
+
+        for (String worldName : getWorldNames()) {
+            World world = Bukkit.getWorld(worldName);
+            if (world != null && world.getEnvironment() == World.Environment.NORMAL) {
+                return WorldBack.getMainConfig().getSpawnLocation(world);
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -180,8 +180,9 @@ public class WorldSetCMD extends SimplifiedCommand {
      * position available.
      * <p>
      * Tries, in order: their remembered spot in the set's last-visited world; their remembered
-     * spot in any member world; the set's spawnpoint; the first member world's spawn. Omitting
-     * the player targets the sender, which then requires a player sender.
+     * spot in any member world; the set's effective spawnpoint (manual if configured, else the
+     * first overworld member's spawn); and finally any loaded member's spawn. Omitting the
+     * player targets the sender, which then requires a player sender.
      * <p>
      * Suppresses {@link MainListener#onChangedWorld} around the teleport so the chosen
      * destination is not immediately overridden.
@@ -258,12 +259,13 @@ public class WorldSetCMD extends SimplifiedCommand {
                 }
             }
             
-            // If still no location found, try spawnpoint
-            if (targetLoc == null && worldBackSet.hasSpawnpoint()) {
-                targetLoc = worldBackSet.getSpawnpoint();
+            // Nothing remembered anywhere in the set -- use its spawnpoint, which falls back
+            // to the first overworld member's spawn when none was set manually.
+            if (targetLoc == null) {
+                targetLoc = worldBackSet.getEffectiveSpawnpoint();
             }
-            
-            // If still no location, use first world's spawn
+
+            // Last resort: the set has no loaded overworld, so take any loaded member's spawn.
             if (targetLoc == null) {
                 for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
@@ -273,7 +275,7 @@ public class WorldSetCMD extends SimplifiedCommand {
                     }
                 }
             }
-            
+
             if (targetLoc != null) {
                 final Location finalLoc = targetLoc;
                 final boolean isOtherPlayer = ctx.isArgUsable(2);
@@ -431,12 +433,20 @@ public class WorldSetCMD extends SimplifiedCommand {
                 }
             }
 
-            // If still no location found, try spawnpoint
-            if (targetLoc == null && worldBackSet.hasSpawnpoint()) {
-                targetLoc = worldBackSet.getSpawnpoint();
+            // Nothing remembered anywhere in the set -- use its spawnpoint, which falls back
+            // to the first overworld member's spawn when none was set manually.
+            if (targetLoc == null) {
+                Location effectiveSpawn = worldBackSet.getEffectiveSpawnpoint();
+                if (effectiveSpawn != null) {
+                    targetLoc = effectiveSpawn;
+                    // Track the world we actually land in, so a later join returns here.
+                    if (effectiveSpawn.getWorld() != null) {
+                        targetWorldName = effectiveSpawn.getWorld().getName();
+                    }
+                }
             }
-            
-            // If still no location, use first world's spawn
+
+            // Last resort: the set has no loaded overworld, so take any loaded member's spawn.
             if (targetLoc == null) {
                 for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
