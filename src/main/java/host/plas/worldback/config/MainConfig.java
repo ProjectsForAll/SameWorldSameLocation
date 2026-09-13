@@ -32,9 +32,9 @@ import java.util.concurrent.ConcurrentSkipListSet;
  * <strong>Dual-write wart.</strong> {@link #saveWorldSet} (and
  * {@link host.plas.worldback.data.WorldSetManager#removeWorldSet}) write {@code config.yml}
  * twice: once through the framework's own resource, and again through a raw
- * {@link YamlConfiguration} load/save of the same file. The raw pass is what actually lands on
- * disk. Anything added to the save path must be mirrored in both halves or it will be silently
- * dropped.
+ * {@link YamlConfiguration} load/save of the same file, the latter being the pass that
+ * explicitly flushes to disk. Anything added to the save path must be mirrored in both halves
+ * or it will be silently dropped.
  * <p>
  * The getters here call {@code reloadResource()} on entry, so they re-read the file each time
  * and pick up hand edits, but are far from free -- do not call them per tick.
@@ -176,9 +176,9 @@ public class MainConfig extends SimpleConfiguration {
      * stored under that name.
      * <p>
      * This is the dual-write path described in the class documentation: the set is written once
-     * into the framework's in-memory resource and then again through a raw
-     * {@link YamlConfiguration} load and save of the same file, which is the pass that actually
-     * reaches disk. A new field must be added to <em>both</em> halves. The
+     * into the framework's resource and then again through a raw {@link YamlConfiguration} load
+     * and save of the same file, the latter being the pass that explicitly flushes to disk. A
+     * new field must be added to <em>both</em> halves. The
      * {@code getOrSetDefault} on the worlds list followed immediately by a {@code set} of the
      * same key is likewise redundant-looking but harmless -- the second call is what carries the
      * real value.

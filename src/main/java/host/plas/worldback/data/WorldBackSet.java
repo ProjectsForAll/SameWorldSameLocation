@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentSkipListSet;
  * {@link host.plas.worldback.config.MainConfig#getWorldSet} and
  * {@link host.plas.worldback.config.MainConfig#saveWorldSet}. Only the per-player pointer
  * naming which world of the set a player was last in is stored in SQL, on
- * {@link PlayerData#getLastWorldPerWorldSet()}.
+ * {@link PlayerData}'s {@code lastWorldPerWorldSet} map.
  * <p>
  * <strong>Naming.</strong> This class was renamed from {@code WorldSet} to {@code WorldBackSet}
  * purely to avoid clashing with the BukkitOfUtils {@link WorldSet} it extends. The manager that
