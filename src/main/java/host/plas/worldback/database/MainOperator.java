@@ -19,11 +19,40 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * Reads and writes player data to SQL (SQLite by default, MySQL optionally).
+ * <p>
+ * Everything lives in a single {@code Players} table: {@code Uuid}, {@code Name}, and a
+ * {@code WorldLocs} JSON blob shaped like
+ * <pre>
+ * {"locations": [{world,x,y,z,yaw,pitch}, ...],
+ *  "lastWorldPerWorldSet": {"&lt;set&gt;": "&lt;world&gt;"}}
+ * </pre>
+ * An older format stored a bare JSON array; reads stay tolerant of both, and
+ * {@link #isOldFormat}/{@link #migrateToNewFormat} upgrade it in place on first pull.
+ * <p>
+ * <strong>Unloaded worlds are the subtlety to know about.</strong>
+ * {@link #deserializeWorldLocs} silently skips any world {@link Bukkit#getWorld} cannot
+ * resolve, so a naive save would delete the player's position in every world that happened
+ * to be unloaded. To prevent that, the raw pulled JSON is kept on
+ * {@link PlayerData#getRawWorldLocs()} and its unrepresented entries are carried back into
+ * every save by {@link #serializeWorldLocs}.
+ * <p>
+ * WorldSet <em>definitions</em> are deliberately not stored here -- they live in config.yml,
+ * managed by {@link host.plas.worldback.config.MainConfig}.
+ */
 public class MainOperator extends DBOperator {
+    /**
+     * Opens the operator against the configured connector set.
+     * <p>
+     * Requires {@link WorldBack#getDatabaseConfig()} to already be set, which is why the
+     * plugin wires the database config before constructing this.
+     */
     public MainOperator() {
         super(WorldBack.getDatabaseConfig().getConnectorSet(), WorldBack.getInstance());
     }
 
+    /** Creates the {@code Players} table if it does not already exist. */
     @Override
     public void ensureTables() {
         String s1 = Statements.getStatement(Statements.StatementType.CREATE_TABLES, getConnectorSet());
@@ -31,6 +60,10 @@ public class MainOperator extends DBOperator {
         execute(s1, stmt -> {});
     }
 
+    /**
+     * Creates the database if it does not already exist. A no-op under SQLite, whose
+     * {@code CREATE_DATABASE} statement is deliberately empty -- the file itself is the database.
+     */
     @Override
     public void ensureDatabase() {
         String s1 = Statements.getStatement(Statements.StatementType.CREATE_DATABASE, getConnectorSet());
@@ -38,10 +71,22 @@ public class MainOperator extends DBOperator {
         execute(s1, stmt -> {});
     }
 
+    /**
+     * Writes a player's data asynchronously.
+     *
+     * @param playerData the data to persist
+     */
     public void putPlayer(PlayerData playerData) {
         putPlayer(playerData, true);
     }
 
+    /**
+     * Writes a player's data.
+     *
+     * @param playerData the data to persist
+     * @param async      {@code false} to block until the write completes -- necessary on
+     *                   shutdown, where the server would otherwise exit mid-write
+     */
     public void putPlayer(PlayerData playerData, boolean async) {
         if (async) {
             putPlayerThreaded(playerData);
@@ -50,6 +95,17 @@ public class MainOperator extends DBOperator {
         }
     }
 
+    /**
+     * Performs the actual upsert of a player's row.
+     * <p>
+     * The parameter binding differs by backend and must be kept in step with
+     * {@link Statements}: MySQL's {@code ON DUPLICATE KEY UPDATE} form binds five parameters
+     * (three to insert, two to update), while SQLite's {@code INSERT OR REPLACE} binds three.
+     * Adding a column means updating both the statements and this binding.
+     *
+     * @param playerData the data to persist
+     * @return a future completing when the write has been issued
+     */
     public CompletableFuture<Void> putPlayerThreaded(PlayerData playerData) {
         return AsyncUtils.executeAsync(() -> {
             ensureUsable();
@@ -73,6 +129,19 @@ public class MainOperator extends DBOperator {
         });
     }
 
+    /**
+     * Writes a pre-built {@code WorldLocs} JSON string straight to a player's row, without
+     * round-tripping it through {@link PlayerData}.
+     * <p>
+     * Used by the format migration: re-serializing from a {@link PlayerData} would drop every
+     * world that was not loaded at the time, permanently deleting those positions. Writing the
+     * migrated JSON verbatim preserves them.
+     *
+     * @param uuid          the player's UUID in string form
+     * @param name          the player's username
+     * @param worldLocsJson the JSON to store as-is
+     * @return a future completing when the write has been issued
+     */
     public CompletableFuture<Void> putRawWorldLocs(String uuid, String name, String worldLocsJson) {
         return AsyncUtils.executeAsync(() -> {
             ensureUsable();
@@ -96,6 +165,17 @@ public class MainOperator extends DBOperator {
         });
     }
 
+    /**
+     * Renders a player's data to the {@code WorldLocs} JSON stored in their row.
+     * <p>
+     * Emits the live locations, then appends any entry from the raw pulled JSON whose world is
+     * absent from {@link PlayerData#getWorldPlaces()} -- see {@link #carriedOverLocations}.
+     * Without that merge, saving while a world is unloaded would erase the player's position
+     * in it.
+     *
+     * @param playerData the data to serialize
+     * @return the JSON to store
+     */
     public static String serializeWorldLocs(PlayerData playerData) {
         ConcurrentSkipListMap<String, Location> locs = playerData.getWorldPlaces();
 
@@ -178,7 +258,12 @@ public class MainOperator extends DBOperator {
     }
 
     /**
-     * Checks if the data is in old format (just JSON array)
+     * Detects the legacy storage format, which was a bare JSON array of locations rather than
+     * an object with a {@code locations} key.
+     *
+     * @param data the stored JSON
+     * @return {@code true} if the data needs migrating; {@code false} for current-format data
+     *         and for anything unparseable
      */
     public static boolean isOldFormat(String data) {
         try {
@@ -190,7 +275,15 @@ public class MainOperator extends DBOperator {
     }
 
     /**
-     * Migrates old format data to new format
+     * Upgrades legacy {@code WorldLocs} JSON to the current shape, purely at the JSON level.
+     * <p>
+     * Deliberately does not parse into {@link Location} objects: doing so would discard every
+     * world that is not currently loaded. A bare array becomes {@code {"locations": [...]}};
+     * an object that already has {@code locations} is returned untouched; the removed
+     * {@code currentWorldSet} and {@code lastEnvironment} keys are dropped.
+     *
+     * @param oldData the stored JSON
+     * @return the migrated JSON, or {@code oldData} unchanged if migration is not possible
      */
     public static String migrateToNewFormat(String oldData) {
         try {
@@ -232,6 +325,19 @@ public class MainOperator extends DBOperator {
         return oldData; // Return original if migration fails
     }
 
+    /**
+     * Parses the {@code locations} out of stored JSON, accepting both the current object form
+     * and the legacy bare-array form.
+     * <p>
+     * <strong>Worlds that are not loaded are skipped</strong> -- a {@link Location} cannot be
+     * built without a {@link World}. Callers that intend to write the result back must first
+     * arrange to carry those entries over (see {@link #carriedOverLocations}), or the skipped
+     * worlds are deleted. Malformed entries are skipped individually rather than failing the
+     * whole parse.
+     *
+     * @param data the stored JSON
+     * @return world name to location; empty if the data is unparseable or has no locations
+     */
     public static ConcurrentSkipListMap<String, Location> deserializeWorldLocs(String data) {
         ConcurrentSkipListMap<String, Location> locs = new ConcurrentSkipListMap<>();
 
@@ -283,6 +389,22 @@ public class MainOperator extends DBOperator {
         return locs;
     }
 
+    /**
+     * Populates the non-location parts of a player's data -- currently the
+     * {@code lastWorldPerWorldSet} pointers -- from stored JSON.
+     * <p>
+     * Also handles two removed legacy keys. A {@code currentWorldSet} paired with
+     * {@code lastEnvironment} is resolved to a concrete world by finding the member of that
+     * WorldSet with a matching environment; without an environment, the first member world the
+     * player has a saved location for is used instead. Legacy array-format data carries no
+     * WorldSet information at all, so it is left empty and rebuilt as the player moves around.
+     * <p>
+     * Requires {@link #deserializeWorldLocs} to have run first, since the fallback consults
+     * the player's already-loaded locations.
+     *
+     * @param playerData the data to populate, modified in place
+     * @param data       the stored JSON
+     */
     public static void deserializePlayerData(PlayerData playerData, String data) {
         try {
             JsonElement rootElement = new Gson().fromJson(data, JsonElement.class);
@@ -347,6 +469,17 @@ public class MainOperator extends DBOperator {
         }
     }
 
+    /**
+     * Loads a player's data from the database, migrating legacy formats on the way through.
+     * <p>
+     * When the stored JSON is in the old format it is migrated and written straight back via
+     * {@link #putRawWorldLocs}, so the upgrade is a one-time cost per player. The raw JSON is
+     * also retained on the returned data so that later saves preserve worlds that were not
+     * loaded at this moment.
+     *
+     * @param uuid the player's UUID in string form
+     * @return a future yielding the data, or empty if the player has no row yet
+     */
     public CompletableFuture<Optional<PlayerData>> pullPlayerThreaded(String uuid) {
         return CompletableFuture.supplyAsync(() -> {
             ensureUsable();

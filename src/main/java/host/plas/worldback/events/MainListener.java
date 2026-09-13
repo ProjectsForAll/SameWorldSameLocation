@@ -37,6 +37,17 @@ import java.util.UUID;
  * exit coordinates are not mistaken for where the player chose to stand.
  */
 public class MainListener extends AbstractConglomerate {
+    /**
+     * On login, returns the player to their remembered spot within whichever WorldSet they
+     * logged into.
+     * <p>
+     * Prefers the set's last-visited world over the world they actually logged into, so a
+     * player who quit in the nether comes back to the nether. Skips the teleport when they are
+     * already within five blocks of the target, to avoid a pointless jolt on every login.
+     * <p>
+     * Runs asynchronously because the player's data may not be loaded yet; the teleport itself
+     * hops back via {@code TaskManager}.
+     */
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
@@ -103,6 +114,15 @@ public class MainListener extends AbstractConglomerate {
         });
     }
 
+    /**
+     * On disconnect, records the player's final position and flushes their data to the
+     * database, then unloads it from memory.
+     * <p>
+     * The position is snapshotted synchronously, but the save happens on an async task that
+     * first waits for any in-flight load -- saving immediately could write empty placeholder
+     * data over a good row, or have the arriving load discard the position just recorded.
+     * The write itself is synchronous within that task so it cannot be dropped.
+     */
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
@@ -121,10 +141,7 @@ public class MainListener extends AbstractConglomerate {
             // Track last world per WorldSet when player quits
             if (location.getWorld() != null) {
                 Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(location.getWorld());
-                if (worldSetOpt.isPresent()) {
-                    WorldBackSet worldBackSet = worldSetOpt.get();
-                    data.setLastWorldForWorldSet(worldBackSet.getName(), location.getWorld().getName());
-                }
+                worldSetOpt.ifPresent(worldBackSet -> data.setLastWorldForWorldSet(worldBackSet.getName(), location.getWorld().getName()));
             }
 
             data.saveAndUnload(false);
@@ -145,6 +162,53 @@ public class MainListener extends AbstractConglomerate {
      */
     private static final java.util.Set<UUID> justUsedPortal = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /**
+     * UUIDs of players currently being teleported by this plugin's own commands.
+     * <p>
+     * {@code /worldback} and {@code /worldset join|teleport} pick a destination deliberately
+     * (a remembered spot, a WorldSet spawnpoint, a world spawn) and then teleport there. That
+     * teleport crosses worlds, which fires {@link PlayerChangedWorldEvent} -- without this
+     * guard {@link #onChangedWorld} would immediately move the player again and override the
+     * destination the command just chose.
+     *
+     * @see #suppressWorldChange(UUID)
+     * @see #allowWorldChange(UUID)
+     */
+    private static final java.util.Set<UUID> suppressedWorldChanges = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Marks a player's next world change as plugin-initiated, so {@link #onChangedWorld}
+     * leaves their destination alone.
+     * <p>
+     * Callers must pair this with {@link #allowWorldChange(UUID)} once the teleport has
+     * been issued, or the player stops being tracked across worlds entirely.
+     *
+     * @param uuid the player to suppress handling for
+     */
+    public static void suppressWorldChange(UUID uuid) {
+        if (uuid != null) suppressedWorldChanges.add(uuid);
+    }
+
+    /**
+     * Lifts the suppression applied by {@link #suppressWorldChange(UUID)}.
+     *
+     * @param uuid the player to resume handling for
+     */
+    public static void allowWorldChange(UUID uuid) {
+        if (uuid != null) suppressedWorldChanges.remove(uuid);
+    }
+
+    /**
+     * Handles portal transitions, deferring the location save until the player has stepped
+     * clear of the portal.
+     * <p>
+     * Saving on arrival would record the portal's own exit coordinates as the player's last
+     * spot in that world; returning there later would drop them back inside the portal and
+     * bounce them straight through it again. Instead the player is marked in
+     * {@link #justUsedPortal} -- which makes {@link #onWorldMove} and {@link #onChangedWorld}
+     * leave them alone -- and their position is recorded a second later, by which time they
+     * have had a chance to walk out.
+     */
     @EventHandler
     public void onPortal(PlayerPortalEvent event) {
         Player player = event.getPlayer();
@@ -175,10 +239,7 @@ public class MainListener extends AbstractConglomerate {
 
                     // Track last world per WorldSet
                     Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(exitWorld);
-                    if (worldSetOpt.isPresent()) {
-                        WorldBackSet worldBackSet = worldSetOpt.get();
-                        data.setLastWorldForWorldSet(worldBackSet.getName(), exitWorld.getName());
-                    }
+                    worldSetOpt.ifPresent(worldBackSet -> data.setLastWorldForWorldSet(worldBackSet.getName(), exitWorld.getName()));
 
                     data.save();
                 });
@@ -238,18 +299,29 @@ public class MainListener extends AbstractConglomerate {
         // here would fight that, and would send them back through the portal they just took.
         if (justUsedPortal.contains(player.getUniqueId())) return;
 
+        // Likewise leave plugin-initiated teleports alone -- those already chose a destination.
+        if (suppressedWorldChanges.contains(player.getUniqueId())) return;
+
+        // Ignored worlds are not tracked or restored at all.
+        if (WorldBack.getMainConfig().getIgnoredWorlds().contains(toWorld.getName())) return;
+
         AsyncUtils.executeAsync(() -> {
             PlayerData data = PlayerManager.getOrCreatePlayer(player);
             data.waitUntilFullyLoaded();
 
             // Track last world per WorldSet when player changes worlds
             Optional<WorldBackSet> toWorldSetOpt = WorldSetManager.getWorldSetByWorld(toWorld);
-            if (toWorldSetOpt.isPresent()) {
-                WorldBackSet worldBackSet = toWorldSetOpt.get();
-                data.setLastWorldForWorldSet(worldBackSet.getName(), toWorld.getName());
-            }
+            toWorldSetOpt.ifPresent(worldBackSet -> data.setLastWorldForWorldSet(worldBackSet.getName(), toWorld.getName()));
 
-            data.teleportWorldLoc(toWorld);
+            // Only move the player when we actually remember a spot for this world.
+            // teleportWorldLoc's spawn fallback is deliberately NOT used here: on a passive
+            // arrival (another plugin's warp, a hub selector, a plain /tp) a player with no
+            // saved location would be yanked to world spawn, overriding wherever they were
+            // sent. That fallback belongs to explicit requests like /worldback.
+            Location remembered = data.getWorldLoc(toWorld);
+            if (remembered != null) {
+                TaskManager.teleport(player, remembered);
+            }
 
             data.save();
         });
