@@ -5,7 +5,7 @@ import host.plas.bou.scheduling.TaskManager;
 import host.plas.worldback.WorldBack;
 import host.plas.worldback.data.PlayerData;
 import host.plas.worldback.data.PlayerManager;
-import host.plas.worldback.data.WorldSet;
+import host.plas.worldback.data.WorldBackSet;
 import host.plas.worldback.data.WorldSetManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -13,6 +13,7 @@ import org.bukkit.World;
 import org.bukkit.World.Environment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -33,12 +34,12 @@ public class MainListener extends AbstractConglomerate {
             // Check if player's current world belongs to a WorldSet
             World currentWorld = player.getWorld();
             if (currentWorld != null) {
-                Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(currentWorld);
+                Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(currentWorld);
                 if (worldSetOpt.isPresent()) {
-                    WorldSet worldSet = worldSetOpt.get();
+                    WorldBackSet worldBackSet = worldSetOpt.get();
                     
                     // Check if player has a last world for this WorldSet
-                    String lastWorldName = data.getLastWorldForWorldSet(worldSet.getName());
+                    String lastWorldName = data.getLastWorldForWorldSet(worldBackSet.getName());
                     
                     // Determine which world to teleport to
                     World targetWorld = null;
@@ -46,7 +47,7 @@ public class MainListener extends AbstractConglomerate {
                     
                     if (lastWorldName != null) {
                         World lastWorld = Bukkit.getWorld(lastWorldName);
-                        if (lastWorld != null && worldSet.containsWorld(lastWorld)) {
+                        if (lastWorld != null && worldBackSet.containsWorld(lastWorld)) {
                             targetLoc = data.getWorldLoc(lastWorld);
                             if (targetLoc != null) {
                                 targetWorld = lastWorld;
@@ -75,13 +76,13 @@ public class MainListener extends AbstractConglomerate {
                             }
                         });
                         // Update tracking
-                        data.setLastWorldForWorldSet(worldSet.getName(), targetWorld.getName());
+                        data.setLastWorldForWorldSet(worldBackSet.getName(), targetWorld.getName());
                         data.save();
                         return;
                     }
                     
                     // Track that player is in this world for this WorldSet
-                    data.setLastWorldForWorldSet(worldSet.getName(), currentWorld.getName());
+                    data.setLastWorldForWorldSet(worldBackSet.getName(), currentWorld.getName());
                     data.save();
                 }
             }
@@ -99,10 +100,10 @@ public class MainListener extends AbstractConglomerate {
         
         // Track last world per WorldSet when player quits
         if (location.getWorld() != null) {
-            Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(location.getWorld());
+            Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(location.getWorld());
             if (worldSetOpt.isPresent()) {
-                WorldSet worldSet = worldSetOpt.get();
-                data.setLastWorldForWorldSet(worldSet.getName(), location.getWorld().getName());
+                WorldBackSet worldBackSet = worldSetOpt.get();
+                data.setLastWorldForWorldSet(worldBackSet.getName(), location.getWorld().getName());
             }
         }
 
@@ -129,10 +130,10 @@ public class MainListener extends AbstractConglomerate {
                     PlayerData data = PlayerManager.getOrCreatePlayer(player);
                     
                     // Track last world per WorldSet
-                    Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
+                    Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
                     if (worldSetOpt.isPresent()) {
-                        WorldSet worldSet = worldSetOpt.get();
-                        data.setLastWorldForWorldSet(worldSet.getName(), loc.getWorld().getName());
+                        WorldBackSet worldBackSet = worldSetOpt.get();
+                        data.setLastWorldForWorldSet(worldBackSet.getName(), loc.getWorld().getName());
                     }
                 }
             }
@@ -148,10 +149,10 @@ public class MainListener extends AbstractConglomerate {
                     data.putWorldLoc(loc);
                     
                     // Track last world per WorldSet
-                    Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
+                    Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(loc.getWorld());
                     if (worldSetOpt.isPresent()) {
-                        WorldSet worldSet = worldSetOpt.get();
-                        data.setLastWorldForWorldSet(worldSet.getName(), loc.getWorld().getName());
+                        WorldBackSet worldBackSet = worldSetOpt.get();
+                        data.setLastWorldForWorldSet(worldBackSet.getName(), loc.getWorld().getName());
                     }
                     
                     data.save();
@@ -189,10 +190,10 @@ public class MainListener extends AbstractConglomerate {
         if (fromWorld == toWorld) return;
 
         // Track last world per WorldSet when player changes worlds
-        Optional<WorldSet> toWorldSetOpt = WorldSetManager.getWorldSetByWorld(toWorld);
+        Optional<WorldBackSet> toWorldSetOpt = WorldSetManager.getWorldSetByWorld(toWorld);
         if (toWorldSetOpt.isPresent()) {
-            WorldSet worldSet = toWorldSetOpt.get();
-            data.setLastWorldForWorldSet(worldSet.getName(), toWorld.getName());
+            WorldBackSet worldBackSet = toWorldSetOpt.get();
+            data.setLastWorldForWorldSet(worldBackSet.getName(), toWorld.getName());
         }
 
         data.teleportWorldLoc(toWorld);
@@ -200,24 +201,27 @@ public class MainListener extends AbstractConglomerate {
         data.save();
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
+        Location spawnLocation = player.getRespawnLocation();
+        if (spawnLocation != null) return;
         
         AsyncUtils.executeAsync(() -> {
             PlayerData data = PlayerManager.getOrCreatePlayer(player);
             data.waitUntilFullyLoaded();
             
             // Check if player's death world belongs to a WorldSet
-            World deathWorld = player.getWorld();
+            Location location = player.getLastDeathLocation();
+            World deathWorld = location != null ? location.getWorld() : null;
             if (deathWorld != null) {
-                Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(deathWorld);
+                Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSetByWorld(deathWorld);
                 if (worldSetOpt.isPresent()) {
-                    WorldSet worldSet = worldSetOpt.get();
+                    WorldBackSet worldBackSet = worldSetOpt.get();
                     
                     // Check if WorldSet has a spawnpoint
-                    if (worldSet.hasSpawnpoint()) {
-                        Location spawnpoint = worldSet.getSpawnpoint();
+                    if (worldBackSet.hasSpawnpoint()) {
+                        Location spawnpoint = worldBackSet.getSpawnpoint();
                         final Location finalSpawnpoint = spawnpoint;
                         TaskManager.runTask(() -> {
                             event.setRespawnLocation(finalSpawnpoint);
@@ -227,7 +231,7 @@ public class MainListener extends AbstractConglomerate {
                     
                     // No spawnpoint set - find first OVERWORLD world in WorldSet
                     World overworldWorld = null;
-                    for (String worldName : worldSet.getWorldNames()) {
+                    for (String worldName : worldBackSet.getWorldNames()) {
                         World w = Bukkit.getWorld(worldName);
                         if (w != null && w.getEnvironment() == Environment.NORMAL) {
                             overworldWorld = w;

@@ -2,7 +2,7 @@ package host.plas.worldback.config;
 
 import gg.drak.thebase.storage.resources.flat.simple.SimpleConfiguration;
 import host.plas.worldback.WorldBack;
-import host.plas.worldback.data.WorldSet;
+import host.plas.worldback.data.WorldBackSet;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.Location;
@@ -57,7 +57,7 @@ public class MainConfig extends SimpleConfiguration {
         return new Location(world, x, y, z, yaw, pitch);
     }
 
-    public Optional<WorldSet> getWorldSet(String name) {
+    public Optional<WorldBackSet> getWorldSet(String name) {
         reloadResource();
 
         String baseKey = "worldsets." + name;
@@ -65,11 +65,11 @@ public class MainConfig extends SimpleConfiguration {
             return Optional.empty();
         }
 
-        WorldSet worldSet = new WorldSet(name);
+        WorldBackSet worldBackSet = new WorldBackSet(name);
 
         // Load worlds
         List<String> worldNames = getOrSetDefault(baseKey + ".worlds", new ArrayList<>());
-        worldSet.getWorldNames().addAll(worldNames);
+        worldBackSet.getWorldNames().addAll(worldNames);
 
         // Load spawnpoint if exists
         if (getResource().contains(baseKey + ".spawnpoint")) {
@@ -81,26 +81,26 @@ public class MainConfig extends SimpleConfiguration {
                 double z = getOrSetDefault(baseKey + ".spawnpoint.z", 0.0);
                 float yaw = getOrSetDefault(baseKey + ".spawnpoint.yaw", 0.0f);
                 float pitch = getOrSetDefault(baseKey + ".spawnpoint.pitch", 0.0f);
-                worldSet.setSpawnpoint(new Location(spawnWorld, x, y, z, yaw, pitch));
+                worldBackSet.setSpawnpoint(new Location(spawnWorld, x, y, z, yaw, pitch));
             }
         }
 
-        return Optional.of(worldSet);
+        return Optional.of(worldBackSet);
     }
 
-    public void saveWorldSet(WorldSet worldSet) {
+    public void saveWorldSet(WorldBackSet worldBackSet) {
         reloadResource();
 
-        String baseKey = "worldsets." + worldSet.getName();
+        String baseKey = "worldsets." + worldBackSet.getName();
 
         // Save worlds - use getOrSetDefault which will set if not exists
-        getOrSetDefault(baseKey + ".worlds", new ArrayList<>(worldSet.getWorldNames()));
+        getOrSetDefault(baseKey + ".worlds", new ArrayList<>(worldBackSet.getWorldNames()));
         // Update with actual values
-        getResource().set(baseKey + ".worlds", new ArrayList<>(worldSet.getWorldNames()));
+        getResource().set(baseKey + ".worlds", new ArrayList<>(worldBackSet.getWorldNames()));
 
         // Save spawnpoint if exists
-        if (worldSet.hasSpawnpoint()) {
-            Location spawnpoint = worldSet.getSpawnpoint();
+        if (worldBackSet.hasSpawnpoint()) {
+            Location spawnpoint = worldBackSet.getSpawnpoint();
             getResource().set(baseKey + ".spawnpoint.world", spawnpoint.getWorld().getName());
             getResource().set(baseKey + ".spawnpoint.x", spawnpoint.getX());
             getResource().set(baseKey + ".spawnpoint.y", spawnpoint.getY());
@@ -117,11 +117,11 @@ public class MainConfig extends SimpleConfiguration {
             YamlConfiguration yamlConfig = YamlConfiguration.loadConfiguration(configFile);
             
             // Set the worlds list
-            yamlConfig.set(baseKey + ".worlds", new ArrayList<>(worldSet.getWorldNames()));
+            yamlConfig.set(baseKey + ".worlds", new ArrayList<>(worldBackSet.getWorldNames()));
             
             // Set spawnpoint if exists
-            if (worldSet.hasSpawnpoint()) {
-                Location spawnpoint = worldSet.getSpawnpoint();
+            if (worldBackSet.hasSpawnpoint()) {
+                Location spawnpoint = worldBackSet.getSpawnpoint();
                 yamlConfig.set(baseKey + ".spawnpoint.world", spawnpoint.getWorld().getName());
                 yamlConfig.set(baseKey + ".spawnpoint.x", spawnpoint.getX());
                 yamlConfig.set(baseKey + ".spawnpoint.y", spawnpoint.getY());
@@ -134,17 +134,17 @@ public class MainConfig extends SimpleConfiguration {
             
             yamlConfig.save(configFile);
         } catch (Throwable e) {
-            WorldBack.getInstance().logWarning("Failed to save WorldSet " + worldSet.getName(), e);
+            WorldBack.getInstance().logWarning("Failed to save WorldSet " + worldBackSet.getName(), e);
         }
     }
 
-    public List<WorldSet> getAllWorldSets() {
+    public List<WorldBackSet> getAllWorldSets() {
         reloadResource();
 
-        List<WorldSet> worldSets = new ArrayList<>();
+        List<WorldBackSet> worldBackSets = new ArrayList<>();
 
         if (!getResource().contains("worldsets")) {
-            return worldSets;
+            return worldBackSets;
         }
 
         // Get all WorldSet names from config
@@ -152,10 +152,10 @@ public class MainConfig extends SimpleConfiguration {
         if (worldsetsObj instanceof org.bukkit.configuration.ConfigurationSection) {
             org.bukkit.configuration.ConfigurationSection worldsetsSection = (org.bukkit.configuration.ConfigurationSection) worldsetsObj;
             for (String name : worldsetsSection.getKeys(false)) {
-                getWorldSet(name).ifPresent(worldSets::add);
+                getWorldSet(name).ifPresent(worldBackSets::add);
             }
         }
 
-        return worldSets;
+        return worldBackSets;
     }
 }

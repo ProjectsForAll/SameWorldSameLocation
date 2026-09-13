@@ -1,5 +1,6 @@
 package host.plas.worldback.data;
 
+import host.plas.bou.world.WorldSet;
 import lombok.Getter;
 import lombok.Setter;
 import org.bukkit.Location;
@@ -10,33 +11,17 @@ import org.jspecify.annotations.Nullable;
 import java.util.concurrent.ConcurrentSkipListSet;
 
 @Getter @Setter
-public class WorldSet implements Comparable<WorldSet> {
-    private String name;
-    private ConcurrentSkipListSet<String> worldNames;
+public class WorldBackSet extends WorldSet {
     @Nullable
     private Location spawnpoint; // nullable
 
-    public WorldSet(String name) {
-        this.name = name;
-        this.worldNames = new ConcurrentSkipListSet<>();
+    public WorldBackSet(String name) {
+        super(name);
         this.spawnpoint = null;
     }
 
-    @Override
-    public int compareTo(@NonNull WorldSet o) {
-        return this.name.compareToIgnoreCase(o.name);
-    }
-
-    public boolean addWorld(String worldName) {
-        return worldNames.add(worldName);
-    }
-
-    public boolean removeWorld(String worldName) {
-        return worldNames.remove(worldName);
-    }
-
     public boolean containsWorld(String worldName) {
-        return worldNames.contains(worldName);
+        return getWorldNames().contains(worldName);
     }
 
     public boolean containsWorld(World world) {
@@ -46,5 +31,23 @@ public class WorldSet implements Comparable<WorldSet> {
 
     public boolean hasSpawnpoint() {
         return spawnpoint != null;
+    }
+
+    public String getName() {
+        return super.getIdentifier();
+    }
+
+    public boolean addWorld(String worldName) {
+        if (containsWorld(worldName)) return false;
+
+        super.add(worldName);
+        return true;
+    }
+
+    public boolean removeWorld(String worldName) {
+        if (! containsWorld(worldName)) return false;
+
+        super.remove(worldName);
+        return true;
     }
 }

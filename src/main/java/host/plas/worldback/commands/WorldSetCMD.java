@@ -7,7 +7,7 @@ import host.plas.bou.scheduling.TaskManager;
 import host.plas.worldback.WorldBack;
 import host.plas.worldback.data.PlayerData;
 import host.plas.worldback.data.PlayerManager;
-import host.plas.worldback.data.WorldSet;
+import host.plas.worldback.data.WorldBackSet;
 import host.plas.worldback.data.WorldSetManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -78,7 +78,7 @@ public class WorldSetCMD extends SimplifiedCommand {
         String name = ctx.getStringArg(1);
         String worldName = ctx.getStringArg(2);
 
-        Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSet(name);
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSet(name);
         if (worldSetOpt.isEmpty()) {
             ctx.sendMessage("&cWorldSet '" + name + "' not found.");
             return false;
@@ -90,9 +90,9 @@ public class WorldSetCMD extends SimplifiedCommand {
             return false;
         }
 
-        WorldSet worldSet = worldSetOpt.get();
-        boolean added = worldSet.addWorld(worldName);
-        WorldSetManager.saveWorldSet(worldSet);
+        WorldBackSet worldBackSet = worldSetOpt.get();
+        boolean added = worldBackSet.addWorld(worldName);
+        WorldSetManager.saveWorldSet(worldBackSet);
         if (added) {
             ctx.sendMessage("&eAdded world &7'&d" + worldName + "&7' &eto &cWorldSet &7'&d" + name + "&7'.");
         } else {
@@ -110,15 +110,15 @@ public class WorldSetCMD extends SimplifiedCommand {
         String name = ctx.getStringArg(1);
         String worldName = ctx.getStringArg(2);
 
-        Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSet(name);
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSet(name);
         if (worldSetOpt.isEmpty()) {
             ctx.sendMessage("&cWorldSet '" + name + "' not found.");
             return false;
         }
 
-        WorldSet worldSet = worldSetOpt.get();
-        if (worldSet.removeWorld(worldName)) {
-            WorldSetManager.saveWorldSet(worldSet);
+        WorldBackSet worldBackSet = worldSetOpt.get();
+        if (worldBackSet.removeWorld(worldName)) {
+            WorldSetManager.saveWorldSet(worldBackSet);
             ctx.sendMessage("&eRemoved world &7'&d" + worldName + "&7' &efrom &cWorldSet &7'&d" + name + "&7'.");
         } else {
             ctx.sendMessage("&cWorld '" + worldName + "' is not in WorldSet '" + name + "'.");
@@ -154,13 +154,13 @@ public class WorldSetCMD extends SimplifiedCommand {
         
         final Player player = targetPlayer;
 
-        Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSet(name);
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSet(name);
         if (worldSetOpt.isEmpty()) {
             ctx.sendMessage("&cWorldSet '" + name + "' not found.");
             return false;
         }
 
-        WorldSet worldSet = worldSetOpt.get();
+        WorldBackSet worldBackSet = worldSetOpt.get();
         
         // Teleport to last location in any world in this WorldSet
         AsyncUtils.executeAsync(() -> {
@@ -173,14 +173,14 @@ public class WorldSetCMD extends SimplifiedCommand {
             String lastWorldName = data.getLastWorldForWorldSet(name);
             if (lastWorldName != null) {
                 World lastWorld = Bukkit.getWorld(lastWorldName);
-                if (lastWorld != null && worldSet.containsWorld(lastWorld)) {
+                if (lastWorld != null && worldBackSet.containsWorld(lastWorld)) {
                     targetLoc = data.getWorldLoc(lastWorld);
                 }
             }
             
             // If no location found in last world, check all worlds in WorldSet for any saved location
             if (targetLoc == null) {
-                for (String worldName : worldSet.getWorldNames()) {
+                for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         Location loc = data.getWorldLoc(w);
@@ -195,13 +195,13 @@ public class WorldSetCMD extends SimplifiedCommand {
             }
             
             // If still no location found, try spawnpoint
-            if (targetLoc == null && worldSet.hasSpawnpoint()) {
-                targetLoc = worldSet.getSpawnpoint();
+            if (targetLoc == null && worldBackSet.hasSpawnpoint()) {
+                targetLoc = worldBackSet.getSpawnpoint();
             }
             
             // If still no location, use first world's spawn
             if (targetLoc == null) {
-                for (String worldName : worldSet.getWorldNames()) {
+                for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         targetLoc = WorldBack.getMainConfig().getSpawnLocation(w);
@@ -238,13 +238,13 @@ public class WorldSetCMD extends SimplifiedCommand {
 
         String name = ctx.getStringArg(1);
 
-        Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSet(name);
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSet(name);
         if (!worldSetOpt.isPresent()) {
             ctx.sendMessage("&cWorldSet '" + name + "' not found.");
             return false;
         }
 
-        WorldSet worldSet = worldSetOpt.get();
+        WorldBackSet worldBackSet = worldSetOpt.get();
         
         Location spawnpoint;
         if (ctx.isArgUsable(2)) {
@@ -264,8 +264,8 @@ public class WorldSetCMD extends SimplifiedCommand {
             spawnpoint = player.getLocation();
         }
 
-        worldSet.setSpawnpoint(spawnpoint);
-        WorldSetManager.saveWorldSet(worldSet);
+        worldBackSet.setSpawnpoint(spawnpoint);
+        WorldSetManager.saveWorldSet(worldBackSet);
         ctx.sendMessage("&eSet spawnpoint for &cWorldSet &7'&d" + name + "&7' &eat &a" +
                        spawnpoint.getWorld().getName() + " &7(&b" +
                        (int)spawnpoint.getX() + "&7, &b" +
@@ -281,13 +281,13 @@ public class WorldSetCMD extends SimplifiedCommand {
         }
 
         String name = ctx.getStringArg(1);
-        Optional<WorldSet> worldSetOpt = WorldSetManager.getWorldSet(name);
+        Optional<WorldBackSet> worldSetOpt = WorldSetManager.getWorldSet(name);
         if (worldSetOpt.isEmpty()) {
             ctx.sendMessage("&cWorldSet '" + name + "' not found.");
             return false;
         }
 
-        WorldSet worldSet = worldSetOpt.get();
+        WorldBackSet worldBackSet = worldSetOpt.get();
         
         // Get target player - either from argument or command sender
         Player targetPlayer = null;
@@ -344,7 +344,7 @@ public class WorldSetCMD extends SimplifiedCommand {
             String lastWorldName = data.getLastWorldForWorldSet(name);
             if (lastWorldName != null) {
                 World lastWorld = Bukkit.getWorld(lastWorldName);
-                if (lastWorld != null && worldSet.containsWorld(lastWorld)) {
+                if (lastWorld != null && worldBackSet.containsWorld(lastWorld)) {
                     Location loc = data.getWorldLoc(lastWorld);
                     // Only use if it doesn't look like a portal location
                     if (loc != null && !isLikelyPortalLocation.test(loc)) {
@@ -357,7 +357,7 @@ public class WorldSetCMD extends SimplifiedCommand {
             // If no location found in last world (or it was a portal location), 
             // check all worlds in WorldSet for any saved location
             if (targetLoc == null) {
-                for (String worldName : worldSet.getWorldNames()) {
+                for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         Location loc = data.getWorldLoc(w);
@@ -380,7 +380,7 @@ public class WorldSetCMD extends SimplifiedCommand {
             // If we found a location but it's a portal location, try to find a non-portal one
             if (targetLoc != null && isLikelyPortalLocation.test(targetLoc)) {
                 // Try to find a non-portal location in any world
-                for (String worldName : worldSet.getWorldNames()) {
+                for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         Location loc = data.getWorldLoc(w);
@@ -394,13 +394,13 @@ public class WorldSetCMD extends SimplifiedCommand {
             }
             
             // If still no location found, try spawnpoint
-            if (targetLoc == null && worldSet.hasSpawnpoint()) {
-                targetLoc = worldSet.getSpawnpoint();
+            if (targetLoc == null && worldBackSet.hasSpawnpoint()) {
+                targetLoc = worldBackSet.getSpawnpoint();
             }
             
             // If still no location, use first world's spawn
             if (targetLoc == null) {
-                for (String worldName : worldSet.getWorldNames()) {
+                for (String worldName : worldBackSet.getWorldNames()) {
                     World w = Bukkit.getWorld(worldName);
                     if (w != null) {
                         targetLoc = WorldBack.getMainConfig().getSpawnLocation(w);

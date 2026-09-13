@@ -13,18 +13,18 @@ import java.util.concurrent.ConcurrentSkipListSet;
 
 public class WorldSetManager {
     @Getter @Setter
-    private static ConcurrentSkipListSet<WorldSet> loadedWorldSets = new ConcurrentSkipListSet<>();
+    private static ConcurrentSkipListSet<WorldBackSet> loadedWorldBackSets = new ConcurrentSkipListSet<>();
 
-    public static WorldSet createWorldSet(String name) {
-        WorldSet worldSet = new WorldSet(name);
-        getLoadedWorldSets().add(worldSet);
-        WorldBack.getMainConfig().saveWorldSet(worldSet);
-        return worldSet;
+    public static WorldBackSet createWorldSet(String name) {
+        WorldBackSet worldBackSet = new WorldBackSet(name);
+        getLoadedWorldBackSets().add(worldBackSet);
+        WorldBack.getMainConfig().saveWorldSet(worldBackSet);
+        return worldBackSet;
     }
 
-    public static Optional<WorldSet> getWorldSet(String name) {
+    public static Optional<WorldBackSet> getWorldSet(String name) {
         // First check loaded WorldSets
-        Optional<WorldSet> loaded = getLoadedWorldSets().stream()
+        Optional<WorldBackSet> loaded = getLoadedWorldBackSets().stream()
                 .filter(ws -> ws.getName().equalsIgnoreCase(name))
                 .findFirst();
         if (loaded.isPresent()) {
@@ -33,20 +33,20 @@ public class WorldSetManager {
 
         // If not loaded, try loading from config
         return WorldBack.getMainConfig().getWorldSet(name).map(ws -> {
-            getLoadedWorldSets().add(ws);
+            getLoadedWorldBackSets().add(ws);
             return ws;
         });
     }
 
-    public static Optional<WorldSet> getWorldSetByWorld(String worldName) {
+    public static Optional<WorldBackSet> getWorldSetByWorld(String worldName) {
         return getWorldSetByWorld(Bukkit.getWorld(worldName));
     }
 
-    public static Optional<WorldSet> getWorldSetByWorld(World world) {
+    public static Optional<WorldBackSet> getWorldSetByWorld(World world) {
         if (world == null) return Optional.empty();
 
         // Check loaded WorldSets first
-        Optional<WorldSet> found = getLoadedWorldSets().stream()
+        Optional<WorldBackSet> found = getLoadedWorldBackSets().stream()
                 .filter(ws -> ws.containsWorld(world))
                 .findFirst();
         if (found.isPresent()) {
@@ -54,31 +54,31 @@ public class WorldSetManager {
         }
 
         // If not found, check all WorldSets from config
-        List<WorldSet> allWorldSets = WorldBack.getMainConfig().getAllWorldSets();
-        for (WorldSet worldSet : allWorldSets) {
-            if (worldSet.containsWorld(world)) {
-                getLoadedWorldSets().add(worldSet);
-                return Optional.of(worldSet);
+        List<WorldBackSet> allWorldBackSets = WorldBack.getMainConfig().getAllWorldSets();
+        for (WorldBackSet worldBackSet : allWorldBackSets) {
+            if (worldBackSet.containsWorld(world)) {
+                getLoadedWorldBackSets().add(worldBackSet);
+                return Optional.of(worldBackSet);
             }
         }
 
         return Optional.empty();
     }
 
-    public static void saveWorldSet(WorldSet worldSet) {
-        WorldBack.getMainConfig().saveWorldSet(worldSet);
+    public static void saveWorldSet(WorldBackSet worldBackSet) {
+        WorldBack.getMainConfig().saveWorldSet(worldBackSet);
     }
 
     public static void loadWorldSets() {
-        List<WorldSet> worldSets = WorldBack.getMainConfig().getAllWorldSets();
-        getLoadedWorldSets().clear();
-        getLoadedWorldSets().addAll(worldSets);
+        List<WorldBackSet> worldBackSets = WorldBack.getMainConfig().getAllWorldSets();
+        getLoadedWorldBackSets().clear();
+        getLoadedWorldBackSets().addAll(worldBackSets);
     }
 
     public static boolean removeWorldSet(String name) {
-        Optional<WorldSet> worldSet = getWorldSet(name);
+        Optional<WorldBackSet> worldSet = getWorldSet(name);
         if (worldSet.isPresent()) {
-            getLoadedWorldSets().remove(worldSet.get());
+            getLoadedWorldBackSets().remove(worldSet.get());
             // Remove from config by setting it to null or deleting the key
             try {
                 java.io.File configFile = new java.io.File(WorldBack.getInstance().getDataFolder(), "config.yml");
@@ -95,7 +95,7 @@ public class WorldSetManager {
 
     public static ConcurrentSkipListSet<String> getAllWorldSetNames() {
         ConcurrentSkipListSet<String> names = new ConcurrentSkipListSet<>();
-        for (WorldSet ws : getLoadedWorldSets()) {
+        for (WorldBackSet ws : getLoadedWorldBackSets()) {
             names.add(ws.getName());
         }
         return names;
