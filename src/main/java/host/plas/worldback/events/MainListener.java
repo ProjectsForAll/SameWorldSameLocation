@@ -33,8 +33,11 @@ import java.util.UUID;
  * Responsibilities are split across handlers because Bukkit reports the relevant moments
  * separately: {@link #onWorldMove} keeps the running position within a world,
  * {@link #onChangedWorld} handles the actual world transition (a {@link PlayerMoveEvent}
- * never spans two worlds), and {@link #onPortal} suppresses both for a moment so portal
+ * never spans two worlds), and {@link #onPortal} briefly suppresses <em>saving</em> so portal
  * exit coordinates are not mistaken for where the player chose to stand.
+ * <p>
+ * Note the asymmetry: restoring a player on arrival and recording where they stood are
+ * separate concerns with separate suppression. A portal arrival still restores.
  */
 public class MainListener extends AbstractConglomerate {
     /**
@@ -151,10 +154,15 @@ public class MainListener extends AbstractConglomerate {
     /**
      * UUIDs of players who just used a portal.
      * <p>
-     * While a player is in this set, {@link #onWorldMove} and {@link #onChangedWorld} leave
-     * their location alone, so the portal's exit coordinates are never recorded as the
-     * player's "last spot" -- otherwise returning to that world would drop them straight
-     * back into the portal and bounce them through it again.
+     * While a player is in this set, {@link #onWorldMove} stops recording their position, so
+     * the portal's exit coordinates are never saved as the player's "last spot" -- otherwise
+     * returning to that world would drop them straight back into the portal and bounce them
+     * through it again.
+     * <p>
+     * This suppresses <em>saving</em> only. {@link #onChangedWorld} deliberately ignores this
+     * flag and still restores the player on a portal arrival; suppressing that too would mean
+     * portals -- the most common world change there is -- never returned anyone to where they
+     * left off.
      * <p>
      * Keyed by UUID rather than by {@link Player}: holding Player instances would keep the
      * whole entity alive if the cleanup task below never ran (e.g. the player disconnects
@@ -205,9 +213,12 @@ public class MainListener extends AbstractConglomerate {
      * Saving on arrival would record the portal's own exit coordinates as the player's last
      * spot in that world; returning there later would drop them back inside the portal and
      * bounce them straight through it again. Instead the player is marked in
-     * {@link #justUsedPortal} -- which makes {@link #onWorldMove} and {@link #onChangedWorld}
-     * leave them alone -- and their position is recorded a second later, by which time they
-     * have had a chance to walk out.
+     * {@link #justUsedPortal} -- which stops {@link #onWorldMove} recording anything -- and
+     * their position is saved a second later, by which time they have had a chance to walk out.
+     * <p>
+     * {@link #onChangedWorld} still runs on a portal arrival and restores the player to their
+     * remembered spot in the destination world. The delayed save below then simply records
+     * that restored position, so the two do not conflict.
      */
     @EventHandler
     public void onPortal(PlayerPortalEvent event) {
@@ -294,12 +305,14 @@ public class MainListener extends AbstractConglomerate {
         World toWorld = player.getWorld();
         if (toWorld == null) return;
 
-        // Portal transitions are handled by onPortal, which records the post-teleport
-        // location once the player has moved clear of the portal. Teleporting them again
-        // here would fight that, and would send them back through the portal they just took.
-        if (justUsedPortal.contains(player.getUniqueId())) return;
+        // Note: justUsedPortal is deliberately NOT checked here. That flag suppresses
+        // *saving* the portal exit as the player's remembered spot; it must not suppress
+        // *restoring*, or portals -- by far the most common way to change worlds -- would
+        // never return the player to where they left off, which is the whole point of the
+        // plugin. The portal task's later putWorldLoc then simply records the restored
+        // position, which is idempotent.
 
-        // Likewise leave plugin-initiated teleports alone -- those already chose a destination.
+        // Plugin-initiated teleports are left alone -- those already chose a destination.
         if (suppressedWorldChanges.contains(player.getUniqueId())) return;
 
         // Ignored worlds are not tracked or restored at all.
